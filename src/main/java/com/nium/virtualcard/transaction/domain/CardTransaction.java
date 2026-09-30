@@ -26,7 +26,7 @@ public class CardTransaction {
     private UUID id;
 
     @Column(name = "card_id", nullable = false)
-    private UUID cardId;
+    private Long cardId;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
@@ -55,7 +55,7 @@ public class CardTransaction {
     private Instant completedAt;
 
     /** A completed, successful credit recorded when a card is issued with funds. */
-    public static CardTransaction issuance(UUID id, UUID cardId, BigDecimal amount, Instant now) {
+    public static CardTransaction issuance(UUID id, Long cardId, BigDecimal amount, Instant now) {
         CardTransaction tx = new CardTransaction();
         tx.id = id;
         tx.cardId = cardId;

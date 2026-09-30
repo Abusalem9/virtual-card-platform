@@ -5,10 +5,9 @@ import com.nium.virtualcard.card.domain.CardStatus;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.UUID;
 
 public record CardResponse(
-        UUID id,
+        Long id,
         String cardholderName,
         BigDecimal balance,
         CardStatus status,

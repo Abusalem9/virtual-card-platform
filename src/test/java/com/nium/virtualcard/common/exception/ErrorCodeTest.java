@@ -5,8 +5,6 @@ import com.nium.virtualcard.card.domain.DeclineReason;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
-import java.util.UUID;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 
@@ -35,7 +33,7 @@ class ErrorCodeTest {
 
     @Test
     void customExceptionsCarryTheirCode() {
-        assertEquals(ErrorCode.CARD_NOT_FOUND, new CardNotFoundException(UUID.randomUUID()).errorCode());
+        assertEquals(ErrorCode.CARD_NOT_FOUND, new CardNotFoundException(4539148803436467L).errorCode());
         assertEquals(ErrorCode.IDEMPOTENCY_KEY_REUSED, new IdempotencyConflictException().errorCode());
         assertEquals(ErrorCode.INVALID_REQUEST, new InvalidRequestException("x").errorCode());
         assertEquals(ErrorCode.INVALID_STATUS_TRANSITION,

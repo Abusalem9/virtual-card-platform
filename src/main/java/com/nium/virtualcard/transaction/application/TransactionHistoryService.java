@@ -12,8 +12,6 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.UUID;
-
 /**
  * Read side of the transaction module, kept apart from the write path so each can evolve (or scale) separately.
  * Owns the paging policy: callers pass what the client asked for, this class decides what is allowed.
@@ -36,12 +34,12 @@ public class TransactionHistoryService {
      *            ignores {@code page} and {@code size}
      */
     @Transactional(readOnly = true)
-    public Page<CardTransaction> history(UUID cardId, int page, int size, boolean all) {
+    public Page<CardTransaction> history(Long cardId, int page, int size, boolean all) {
         return history(cardId, pageable(page, size, all));
     }
 
     @Transactional(readOnly = true)
-    public Page<CardTransaction> history(UUID cardId, Pageable pageable) {
+    public Page<CardTransaction> history(Long cardId, Pageable pageable) {
         if (!cardRepository.existsById(cardId)) {
             throw new CardNotFoundException(cardId);
         }

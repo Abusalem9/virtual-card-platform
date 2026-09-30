@@ -9,7 +9,7 @@ import java.util.UUID;
 
 /** Published after every completed spend/top-up attempt (successful or declined). */
 public record FinancialTransactionEvent(
-        UUID cardId,
+        Long cardId,
         UUID transactionId,
         TransactionType type,
         TransactionStatus status,

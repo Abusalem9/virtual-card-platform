@@ -205,7 +205,7 @@ class VirtualCardIntegrationTest {
     @Test
     void expirationSchedulerClosesExpiredCardsAndFinancialOperationsDecline() {
         Instant now = Instant.now();
-        Card expired = new Card(UUID.randomUUID(), "Expired", new BigDecimal("100.00"), CardStatus.ACTIVE,
+        Card expired = new Card(4539148803436467L, "Expired", new BigDecimal("100.00"), CardStatus.ACTIVE,
                 now.minusSeconds(3600), now.minusSeconds(1));
         cardRepository.saveAndFlush(expired);
 
@@ -369,7 +369,7 @@ class VirtualCardIntegrationTest {
                         .content("{\"cardholderName\":\"E2E\",\"initialBalance\":100.00}"))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
-        String cardId = body.replaceAll(".*\"id\":\"([^\"]+)\".*", "$1");
+        String cardId = body.replaceAll(".*\"id\":(\\d{16}).*", "$1");
 
         mockMvc.perform(post("/api/v1/cards/{id}/spends", cardId).header("Idempotency-Key", "e2e-1")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"amount\":30.00}"))
@@ -394,7 +394,7 @@ class VirtualCardIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalElements").value(3));
 
-        mockMvc.perform(get("/api/v1/cards/{id}", java.util.UUID.randomUUID()))
+        mockMvc.perform(get("/api/v1/cards/{id}", 4111111111111111L))
                 .andExpect(status().isNotFound());
     }
 }

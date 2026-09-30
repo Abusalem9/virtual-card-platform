@@ -20,7 +20,6 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Optional;
-import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -33,13 +32,15 @@ class CardServiceTest {
 
     @Mock CardRepository cardRepository;
     @Mock ApplicationEventPublisher eventPublisher;
+    @Mock CardNumberGenerator cardNumberGenerator;
 
     SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
     CardService service;
 
     @BeforeEach
     void setUp() {
-        service = new CardService(cardRepository, eventPublisher, meterRegistry, Clock.fixed(NOW, ZoneOffset.UTC));
+        service = new CardService(cardRepository, eventPublisher, meterRegistry, Clock.fixed(NOW, ZoneOffset.UTC), cardNumberGenerator);
+        lenient().when(cardNumberGenerator.next()).thenReturn(4539148803436467L);
     }
 
     @Test
@@ -55,6 +56,34 @@ class CardServiceTest {
         assertTrue(card.getExpiresAt().isAfter(NOW));
         assertNotNull(card.getId());
         assertEquals(1.0, meterRegistry.counter("virtual_card_cards_created_total").count());
+    }
+
+    @Test
+    void usesGeneratedCardNumberAsId() {
+        when(cardRepository.save(any(Card.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Card card = service.create(new CreateCardCommand("Numeric", new BigDecimal("1.00"), null));
+
+        assertEquals(4539148803436467L, card.getId());
+    }
+
+    @Test
+    void regeneratesCardNumberOnCollision() {
+        when(cardNumberGenerator.next()).thenReturn(4111111111111111L, 4539148803436467L);
+        when(cardRepository.existsById(4111111111111111L)).thenReturn(true);
+        when(cardRepository.save(any(Card.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Card card = service.create(new CreateCardCommand("Clash", new BigDecimal("1.00"), null));
+
+        assertEquals(4539148803436467L, card.getId());
+    }
+
+    @Test
+    void givesUpWhenEveryGeneratedNumberIsTaken() {
+        when(cardRepository.existsById(anyLong())).thenReturn(true);
+
+        assertThrows(IllegalStateException.class, () -> service.create(new CreateCardCommand("Clash", new BigDecimal("1.00"), null)));
+        verify(cardRepository, never()).save(any(Card.class));
     }
 
     @Test
@@ -96,7 +125,7 @@ class CardServiceTest {
 
     @Test
     void getThrowsForUnknownCard() {
-        UUID id = UUID.randomUUID();
+        Long id = 4539148803436467L;
         when(cardRepository.findById(id)).thenReturn(Optional.empty());
 
         assertThrows(CardNotFoundException.class, () -> service.get(id));
@@ -148,13 +177,13 @@ class CardServiceTest {
 
     @Test
     void updateStatusThrowsForUnknownCard() {
-        UUID id = UUID.randomUUID();
+        Long id = 4539148803436467L;
         when(cardRepository.findById(id)).thenReturn(Optional.empty());
 
         assertThrows(CardNotFoundException.class, () -> service.updateStatus(id, CardStatus.BLOCKED));
     }
 
     private Card card(CardStatus status) {
-        return new Card(UUID.randomUUID(), "Holder", new BigDecimal("10.00"), status, NOW, NOW.plusSeconds(3600));
+        return new Card(4539148803436467L, "Holder", new BigDecimal("10.00"), status, NOW, NOW.plusSeconds(3600));
     }
 }

@@ -13,7 +13,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Clock;
-import java.util.UUID;
 
 @RequiredArgsConstructor
 @RestController
@@ -27,7 +26,7 @@ public class TransactionController {
 
     @PostMapping("/{cardId}/spends")
     public ResponseEntity<?> spend(
-            @PathVariable UUID cardId,
+            @PathVariable Long cardId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @Valid @RequestBody AmountRequest request,
             HttpServletRequest servletRequest
@@ -37,7 +36,7 @@ public class TransactionController {
 
     @PostMapping("/{cardId}/top-ups")
     public ResponseEntity<?> topUp(
-            @PathVariable UUID cardId,
+            @PathVariable Long cardId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @Valid @RequestBody AmountRequest request,
             HttpServletRequest servletRequest
@@ -47,7 +46,7 @@ public class TransactionController {
 
     @GetMapping("/{cardId}/transactions")
     public PageResponse<TransactionHistoryItem> history(
-            @PathVariable UUID cardId,
+            @PathVariable Long cardId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "" + TransactionHistoryService.DEFAULT_PAGE_SIZE) int size,
             @RequestParam(defaultValue = "false") boolean all

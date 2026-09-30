@@ -57,7 +57,7 @@ public class AsyncAuditListener {
                 "from=%s,to=%s".formatted(event.from(), event.to()), event.occurredAt());
     }
 
-    private void record(String eventType, UUID cardId, UUID transactionId, String details, Instant occurredAt) {
+    private void record(String eventType, Long cardId, UUID transactionId, String details, Instant occurredAt) {
         auditEventRepository.save(new AuditEvent(UUID.randomUUID(), eventType, cardId, transactionId, details, occurredAt));
         log.info("Async audit persisted eventType={} cardId={} transactionId={}", eventType, cardId, transactionId);
     }

@@ -29,7 +29,7 @@ class IssuanceRecorderTest {
 
     @Test
     void recordsOpeningBalanceAsFirstHistoryEntry() {
-        UUID cardId = UUID.randomUUID();
+        Long cardId = 4539148803436467L;
 
         recorder.on(new CardIssuedEvent(cardId, new BigDecimal("25.00"), NOW.plusSeconds(60), NOW));
 
@@ -46,7 +46,7 @@ class IssuanceRecorderTest {
 
     @Test
     void zeroBalanceCardGetsNoEntry() {
-        recorder.on(new CardIssuedEvent(UUID.randomUUID(), new BigDecimal("0.00"), NOW.plusSeconds(60), NOW));
+        recorder.on(new CardIssuedEvent(4111111111111111L, new BigDecimal("0.00"), NOW.plusSeconds(60), NOW));
 
         verifyNoInteractions(transactionRepository);
     }

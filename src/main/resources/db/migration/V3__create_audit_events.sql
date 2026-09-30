@@ -1,7 +1,7 @@
 CREATE TABLE audit_events (
     id UUID PRIMARY KEY,
     event_type VARCHAR(80) NOT NULL,
-    card_id UUID,
+    card_id BIGINT,
     transaction_id UUID,
     details VARCHAR(500),
     created_at TIMESTAMPTZ NOT NULL

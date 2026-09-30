@@ -8,7 +8,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.net.URI;
-import java.util.UUID;
 
 @RequiredArgsConstructor
 @RestController
@@ -26,12 +25,12 @@ public class CardController {
     }
 
     @GetMapping("/{cardId}")
-    public CardResponse get(@PathVariable UUID cardId) {
+    public CardResponse get(@PathVariable Long cardId) {
         return CardResponse.from(cardService.get(cardId));
     }
 
     @PatchMapping("/{cardId}/status")
-    public CardResponse updateStatus(@PathVariable UUID cardId, @Valid @RequestBody UpdateCardStatusRequest request) {
+    public CardResponse updateStatus(@PathVariable Long cardId, @Valid @RequestBody UpdateCardStatusRequest request) {
         return CardResponse.from(cardService.updateStatus(cardId, request.status()));
     }
 }

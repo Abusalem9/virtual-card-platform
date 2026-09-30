@@ -41,16 +41,16 @@ public class TransactionService {
     private final Clock clock;
 
     @Transactional
-    public FinancialOperationResult spend(UUID cardId, String idempotencyKey, BigDecimal amount) {
+    public FinancialOperationResult spend(Long cardId, String idempotencyKey, BigDecimal amount) {
         return execute(cardId, idempotencyKey, amount, TransactionType.SPEND);
     }
 
     @Transactional
-    public FinancialOperationResult topUp(UUID cardId, String idempotencyKey, BigDecimal amount) {
+    public FinancialOperationResult topUp(Long cardId, String idempotencyKey, BigDecimal amount) {
         return execute(cardId, idempotencyKey, amount, TransactionType.TOP_UP);
     }
 
-    private FinancialOperationResult execute(UUID cardId, String rawKey, BigDecimal rawAmount, TransactionType type) {
+    private FinancialOperationResult execute(Long cardId, String rawKey, BigDecimal rawAmount, TransactionType type) {
         long startedNanos = System.nanoTime();
         BigDecimal amount = Amounts.normalize(rawAmount);
         String key = validKey(rawKey);
@@ -81,7 +81,7 @@ public class TransactionService {
     }
 
     /** The key was already reserved: return the original outcome, or fail if this is a different request. */
-    private FinancialOperationResult replay(UUID cardId, String key, TransactionType type, BigDecimal amount) {
+    private FinancialOperationResult replay(Long cardId, String key, TransactionType type, BigDecimal amount) {
         CardTransaction existing = transactionRepository.findByCardIdAndIdempotencyKey(cardId, key)
                 .orElseThrow(() -> new IllegalStateException("Idempotency reservation disappeared"));
 
@@ -95,14 +95,14 @@ public class TransactionService {
     }
 
     /** The guarded UPDATE is the single place where business rules are enforced atomically. */
-    private boolean applyToBalance(UUID cardId, TransactionType type, BigDecimal amount, Instant now) {
+    private boolean applyToBalance(Long cardId, TransactionType type, BigDecimal amount, Instant now) {
         int changed = type == TransactionType.SPEND
                 ? cardRepository.deductBalance(cardId, amount, now)
                 : cardRepository.addBalance(cardId, amount, now);
         return changed > 0;
     }
 
-    private FinancialOperationResult succeed(UUID transactionId, UUID cardId, TransactionType type,
+    private FinancialOperationResult succeed(UUID transactionId, Long cardId, TransactionType type,
                                              BigDecimal amount, long startedNanos) {
         Card card = loadCard(cardId);
         CardTransaction completed = complete(transactionId, TransactionStatus.SUCCESSFUL, card.getBalance(), null);
@@ -113,7 +113,7 @@ public class TransactionService {
         return new FinancialOperationResult(completed, false);
     }
 
-    private FinancialOperationResult decline(UUID transactionId, UUID cardId, TransactionType type,
+    private FinancialOperationResult decline(UUID transactionId, Long cardId, TransactionType type,
                                              BigDecimal amount, Instant now, long startedNanos) {
         Card card = loadCard(cardId);
         DeclineReason reason = declineReasonFor(card, type, amount, now);
@@ -133,7 +133,7 @@ public class TransactionService {
         return reason != null ? reason : DeclineReason.CARD_NOT_ACTIVE;
     }
 
-    private Card loadCard(UUID cardId) {
+    private Card loadCard(Long cardId) {
         return cardRepository.findById(cardId).orElseThrow(() -> new CardNotFoundException(cardId));
     }
 

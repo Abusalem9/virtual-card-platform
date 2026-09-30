@@ -57,7 +57,7 @@ class ApiEndpointsTest {
     @Mock TransactionHistoryService historyService;
 
     MockMvc mvc;
-    UUID cardId = UUID.randomUUID();
+    Long cardId = 4539148803436467L;
 
     @BeforeEach
     void setUp() {
@@ -111,7 +111,7 @@ class ApiEndpointsTest {
 
         mvc.perform(get("/api/v1/cards/{id}", cardId))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value(cardId.toString()))
+                .andExpect(jsonPath("$.id").value(cardId))
                 .andExpect(jsonPath("$.cardholderName").value("Abu"));
     }
 

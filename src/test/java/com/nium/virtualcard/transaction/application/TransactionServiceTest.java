@@ -43,7 +43,7 @@ class TransactionServiceTest {
 
     SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
     TransactionService service;
-    UUID cardId = UUID.randomUUID();
+    Long cardId = 4539148803436467L;
 
     @BeforeEach
     void setUp() {

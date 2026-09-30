@@ -8,9 +8,8 @@ import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.UUID;
 
-public interface CardRepository extends JpaRepository<Card, UUID> {
+public interface CardRepository extends JpaRepository<Card, Long> {
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(value = """
@@ -21,7 +20,7 @@ public interface CardRepository extends JpaRepository<Card, UUID> {
                AND expires_at > :now
                AND balance >= :amount
             """, nativeQuery = true)
-    int deductBalance(@Param("cardId") UUID cardId, @Param("amount") BigDecimal amount, @Param("now") Instant now);
+    int deductBalance(@Param("cardId") Long cardId, @Param("amount") BigDecimal amount, @Param("now") Instant now);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(value = """
@@ -31,7 +30,7 @@ public interface CardRepository extends JpaRepository<Card, UUID> {
                AND status = 'ACTIVE'
                AND expires_at > :now
             """, nativeQuery = true)
-    int addBalance(@Param("cardId") UUID cardId, @Param("amount") BigDecimal amount, @Param("now") Instant now);
+    int addBalance(@Param("cardId") Long cardId, @Param("amount") BigDecimal amount, @Param("now") Instant now);
 
     /**
      * Status-only update so a concurrent balance change is never overwritten by a full-entity save.
@@ -43,7 +42,7 @@ public interface CardRepository extends JpaRepository<Card, UUID> {
              WHERE id = :cardId
                AND status = :currentStatus
             """, nativeQuery = true)
-    int updateStatus(@Param("cardId") UUID cardId, @Param("currentStatus") String currentStatus, @Param("newStatus") String newStatus);
+    int updateStatus(@Param("cardId") Long cardId, @Param("currentStatus") String currentStatus, @Param("newStatus") String newStatus);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(value = """

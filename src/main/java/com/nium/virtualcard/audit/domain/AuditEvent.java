@@ -25,7 +25,7 @@ public class AuditEvent {
     private String eventType;
 
     @Column(name = "card_id")
-    private UUID cardId;
+    private Long cardId;
 
     @Column(name = "transaction_id")
     private UUID transactionId;

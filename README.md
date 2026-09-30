@@ -338,6 +338,8 @@ Optional custom expiration:
 }
 ```
 
+The returned `id` is a random 16-digit number with a Luhn check digit (e.g. `4539148803436467`), stored as `BIGINT`. A non-numeric `{cardId}` in any path returns `400`.
+
 ### Retrieve card
 
 ```http

@@ -10,7 +10,7 @@ import java.util.UUID;
 
 public record TransactionResponse(
         UUID transactionId,
-        UUID cardId,
+        Long cardId,
         TransactionType type,
         BigDecimal amount,
         TransactionStatus status,

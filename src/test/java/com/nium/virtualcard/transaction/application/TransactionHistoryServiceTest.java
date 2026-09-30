@@ -29,7 +29,7 @@ class TransactionHistoryServiceTest {
     @Mock TransactionRepository transactionRepository;
     @InjectMocks TransactionHistoryService service;
 
-    UUID cardId = UUID.randomUUID();
+    Long cardId = 4539148803436467L;
 
     @Test
     void returnsRequestedPage() {

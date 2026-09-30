@@ -1,5 +1,5 @@
 CREATE TABLE cards (
-    id UUID PRIMARY KEY,
+    id BIGINT PRIMARY KEY,
     cardholder_name VARCHAR(150) NOT NULL,
     balance NUMERIC(19, 2) NOT NULL,
     status VARCHAR(20) NOT NULL,
@@ -10,7 +10,7 @@ CREATE TABLE cards (
 
 CREATE TABLE card_transactions (
     id UUID PRIMARY KEY,
-    card_id UUID NOT NULL,
+    card_id BIGINT NOT NULL,
     type VARCHAR(20) NOT NULL,
     amount NUMERIC(19, 2) NOT NULL,
     status VARCHAR(20) NOT NULL,

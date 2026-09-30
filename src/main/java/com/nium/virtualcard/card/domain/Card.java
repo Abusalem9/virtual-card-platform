@@ -8,7 +8,6 @@ import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.UUID;
 
 /**
  * Getters only, deliberately no setters: balance and status change exclusively through guarded SQL in
@@ -21,7 +20,7 @@ import java.util.UUID;
 @Table(name = "cards")
 public class Card {
     @Id
-    private UUID id;
+    private Long id;
 
     @Column(name = "cardholder_name", nullable = false, length = 150)
     private String cardholderName;

@@ -17,24 +17,27 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.UUID;
 
 @Slf4j
 @Service
 public class CardService {
     private static final int DEFAULT_VALIDITY_YEARS = 3;
+    private static final int MAX_ID_ATTEMPTS = 5;
 
     private final CardRepository cardRepository;
     private final ApplicationEventPublisher eventPublisher;
     private final MeterRegistry meterRegistry;
     private final Clock clock;
+    private final CardNumberGenerator cardNumberGenerator;
     private final Counter createdCounter;
 
-    public CardService(CardRepository cardRepository, ApplicationEventPublisher eventPublisher, MeterRegistry meterRegistry, Clock clock) {
+    public CardService(CardRepository cardRepository, ApplicationEventPublisher eventPublisher, MeterRegistry meterRegistry, Clock clock,
+                       CardNumberGenerator cardNumberGenerator) {
         this.cardRepository = cardRepository;
         this.eventPublisher = eventPublisher;
         this.meterRegistry = meterRegistry;
         this.clock = clock;
+        this.cardNumberGenerator = cardNumberGenerator;
         this.createdCounter = Counter.builder("virtual_card_cards_created_total").description("Number of virtual cards issued").register(meterRegistry);
     }
 
@@ -48,7 +51,7 @@ public class CardService {
             throw new InvalidRequestException("expiresAt must be in the future");
         }
 
-        var card = cardRepository.save(new Card(UUID.randomUUID(), command.cardholderName().trim(), balance, CardStatus.ACTIVE, now, expiresAt));
+        var card = cardRepository.save(new Card(nextCardId(), command.cardholderName().trim(), balance, CardStatus.ACTIVE, now, expiresAt));
 
         // Other modules (ledger history, audit) react to this event; the card module does not know them.
         eventPublisher.publishEvent(new CardIssuedEvent(card.getId(), balance, expiresAt, now));
@@ -57,13 +60,28 @@ public class CardService {
         return card;
     }
 
+    /**
+     * save() with an assigned id is a merge, which would silently overwrite an existing card, so a clash is ruled
+     * out before saving. With a 15-digit random body a clash is practically impossible; the primary key is the
+     * final guard for the tiny window between this check and the insert.
+     */
+    private long nextCardId() {
+        for (int attempt = 0; attempt < MAX_ID_ATTEMPTS; attempt++) {
+            long candidate = cardNumberGenerator.next();
+            if (!cardRepository.existsById(candidate)) {
+                return candidate;
+            }
+        }
+        throw new IllegalStateException("Could not generate a unique card number after " + MAX_ID_ATTEMPTS + " attempts");
+    }
+
     @Transactional(readOnly = true)
-    public Card get(UUID cardId) {
+    public Card get(Long cardId) {
         return cardRepository.findById(cardId).orElseThrow(() -> new CardNotFoundException(cardId));
     }
 
     @Transactional
-    public Card updateStatus(UUID cardId, CardStatus target) {
+    public Card updateStatus(Long cardId, CardStatus target) {
         var card = get(cardId);
         CardStatus current = card.getStatus();
 

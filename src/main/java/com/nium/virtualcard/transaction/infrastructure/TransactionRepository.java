@@ -15,9 +15,9 @@ import java.util.UUID;
 
 public interface TransactionRepository extends JpaRepository<CardTransaction, UUID> {
 
-    Optional<CardTransaction> findByCardIdAndIdempotencyKey(UUID cardId, String idempotencyKey);
+    Optional<CardTransaction> findByCardIdAndIdempotencyKey(Long cardId, String idempotencyKey);
 
-    Page<CardTransaction> findByCardId(UUID cardId, Pageable pageable);
+    Page<CardTransaction> findByCardId(Long cardId, Pageable pageable);
 
     @Modifying(flushAutomatically = true)
     @Query(value = """
@@ -30,7 +30,7 @@ public interface TransactionRepository extends JpaRepository<CardTransaction, UU
             """, nativeQuery = true)
     int reserve(
             @Param("id") UUID id,
-            @Param("cardId") UUID cardId,
+            @Param("cardId") Long cardId,
             @Param("type") String type,
             @Param("amount") BigDecimal amount,
             @Param("idempotencyKey") String idempotencyKey,

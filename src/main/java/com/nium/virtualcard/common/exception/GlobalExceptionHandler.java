@@ -1,6 +1,6 @@
 package com.nium.virtualcard.common.exception;
 
-import com.nium.virtualcard.common.api.ApiError;
+import com.nium.virtualcard.common.dto.ApiError;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -66,7 +66,9 @@ public class GlobalExceptionHandler {
         return error(ErrorCode.DATA_CONFLICT, "Request conflicts with current data", request);
     }
 
-    /** Catch-all: Spring MVC's own errors keep their status, everything else is an unexpected bug. */
+    /**
+     * Catch-all: Spring MVC's own errors keep their status, everything else is an unexpected bug.
+     */
     @ExceptionHandler(Exception.class)
     ResponseEntity<ApiError> unexpected(Exception exception, HttpServletRequest request) {
         if (exception instanceof ErrorResponse errorResponse) {
@@ -76,7 +78,9 @@ public class GlobalExceptionHandler {
         return error(ErrorCode.INTERNAL_ERROR, "Unexpected error", request);
     }
 
-    /** Keeps Spring MVC's own status codes (404, 405, 415, ...) while using the ApiError body shape. */
+    /**
+     * Keeps Spring MVC's own status codes (404, 405, 415, ...) while using the ApiError body shape.
+     */
     private ResponseEntity<ApiError> springError(ErrorResponse exception, HttpServletRequest request) {
         HttpStatusCode status = exception.getStatusCode();
         HttpStatus resolved = HttpStatus.resolve(status.value());

@@ -1,12 +1,15 @@
 package com.nium.virtualcard.common.exception;
 
-import com.nium.virtualcard.card.domain.CardStatus;
-import com.nium.virtualcard.card.domain.DeclineReason;
+import com.nium.virtualcard.card.enums.CardStatus;
+import com.nium.virtualcard.card.enums.DeclineReason;
+import com.nium.virtualcard.card.exception.CardNotFoundException;
+import com.nium.virtualcard.card.exception.InvalidStatusTransitionException;
+import com.nium.virtualcard.transaction.exception.IdempotencyConflictException;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class ErrorCodeTest {
 

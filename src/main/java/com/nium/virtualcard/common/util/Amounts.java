@@ -5,7 +5,9 @@ import com.nium.virtualcard.common.exception.InvalidRequestException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 
-/** Money is always scale 2; silently rounding a client's amount would move the wrong sum, so reject instead. */
+/**
+ * Money is always scale 2; silently rounding a client's amount would move the wrong sum, so reject instead.
+ */
 public final class Amounts {
     private Amounts() {
     }

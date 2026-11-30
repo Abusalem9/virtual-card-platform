@@ -1,179 +1,69 @@
 # Virtual Card Issuance Platform
 
-A production-style Java 21 + Spring Boot backend for virtual card issuance, top-ups, spending, transaction tracking, concurrency safety, idempotency, observability, and scheduled expiration.
+A Spring Boot service for issuing virtual cards, topping them up, spending from them and reading their history. The main concerns were correct balances under concurrent load and safe retries, so those parts are covered in the most detail below.
 
-## Requirements coverage
+Stack: Java 21, Spring Boot 3.3, Spring Data JPA with a few native SQL statements, PostgreSQL, Flyway, Micrometer/Prometheus, Testcontainers.
 
-### Functional requirements
+## Running it
 
-- Create a virtual card with cardholder name and initial balance
-- Spend from a card
-- Top up a card
-- Retrieve current card details and balance
-- Retrieve paginated transaction history for a card
-- Block, unblock and close a card (`PATCH /api/v1/cards/{id}/status`). `CLOSED` is terminal.
-- The opening balance is recorded as the first (`ISSUANCE`) history entry, so history always reconciles with the balance
-- Card statuses: `ACTIVE`, `BLOCKED`, `CLOSED`
-- Transaction statuses: `PENDING`, `SUCCESSFUL`, `DECLINED`
+You need Java 21 and Docker.
 
-### Business constraints
-
-- Card balance is protected by both application logic and a database `CHECK (balance >= 0)` constraint
-- Spend uses a conditional atomic SQL update so concurrent requests cannot overdraw a card
-- Top-up uses an atomic SQL increment so concurrent updates are not lost
-- Spend and top-up require an `Idempotency-Key`
-- A unique database constraint on `(card_id, idempotency_key)` prevents concurrent duplicate processing
-- Reusing the same idempotency key with a different amount or operation returns `422 IDEMPOTENCY_KEY_REUSED`
-- Only active, unexpired cards can be topped up or spent from
-- The service is stateless and can run multiple instances behind a load balancer
-
-### Technical requirements
-
-- Java 21
-- Spring Boot 3.3.5
-- Lombok
-- Spring Web
-- Spring Data JPA with targeted native SQL for concurrency-critical mutations
-- PostgreSQL
-- Flyway migrations
-- Bean Validation
-- Gradle wrapper
-- Docker and Docker Compose
-- JUnit 5 / Spring Boot Test
-- PostgreSQL Testcontainers
-- Spring Boot Actuator, Micrometer and a Prometheus scrape endpoint (`/actuator/prometheus`)
-- Correlation-ID aware logging (MDC pattern; add a JSON encoder when shipping logs to a central system)
-- OpenAPI / Swagger UI via springdoc (`/swagger-ui.html`)
-
-### Bonus requirements implemented
-
-- Asynchronous processing using Spring application events for non-critical audit persistence
-- Scheduled card expiration
-- Sliding-window API rate limiting on every endpoint except health probes
-- Testcontainers integration tests against PostgreSQL
-
-## Architecture
-
-The solution is intentionally a modular monolith. It keeps the financial consistency boundary in one relational database while separating card, transaction, audit, observability, and web concerns in code.
-
-```text
-Client
-  |
-  v
-Correlation ID Filter
-  |
-Rate Limit Filter
-  |
-REST Controllers
-  |
-Application Services
-  |-----------------------------|
-  v                             v
-Card Repository          Transaction Repository
-  |-----------------------------|
-                |
-            PostgreSQL
-                |
-        transaction commit
-                |
-                v
-        Spring Application Event
-                |
-          @Async AFTER_COMMIT
-                |
-                v
-           Audit Listener
-                |
-          audit_events table
-
-Scheduled CardExpirationScheduler
-                |
-                v
-              cards
+```bash
+docker compose up -d postgres
+./gradlew bootRun          # gradlew.bat bootRun on Windows
 ```
 
-## Package structure
+The API is on `http://localhost:8080` and Swagger UI on `/swagger-ui.html`. The defaults (`postgres` / `postgres` on `localhost:5432/virtual_cards`) match `docker-compose.yml`. Override them with `DB_URL`, `DB_USERNAME` and `DB_PASSWORD`.
 
-```text
-com.nium.virtualcard
-├── card
-│   ├── api
-│   ├── application
-│   ├── domain
-│   ├── infrastructure
-│   └── scheduling
-├── transaction
-│   ├── api
-│   ├── application
-│   ├── domain
-│   └── infrastructure
-├── audit
-│   ├── application
-│   ├── domain
-│   └── infrastructure
-├── observability
-└── common
-    ├── api
-    ├── config
-    ├── exception
-    └── web
+To run the app and the database together: `docker compose up --build`.
+
+Tests: `./gradlew clean test`. The integration tests start a PostgreSQL container, so Docker has to be running. Without Docker they are skipped and Gradle still reports success, so check the report for skipped tests.
+
+## API
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/v1/cards` | body: `cardholderName`, `initialBalance`, optional `expiresAt` |
+| GET | `/api/v1/cards/{cardId}` | card details and balance |
+| POST | `/api/v1/cards/{cardId}/top-ups` | needs an `Idempotency-Key` header, body: `amount` |
+| POST | `/api/v1/cards/{cardId}/spends` | needs an `Idempotency-Key` header, body: `amount` |
+| PATCH | `/api/v1/cards/{cardId}/status` | body: `status` (`ACTIVE`, `BLOCKED`, `CLOSED`) |
+| GET | `/api/v1/cards/{cardId}/transactions` | `page`, `size` (default 20, max 100) or `all=true` |
+
+The card id is a random 16-digit number with a Luhn check digit (for example `4539148803436467`), stored as `BIGINT`. It is only an identifier. It is not a real card number and nothing here handles card data. A non-numeric id in a path returns `400`.
+
+History is newest first. `all=true` returns the whole history as a single page, capped at 10,000 entries so one very large card can't exhaust memory.
+
+Status changes: `ACTIVE` and `BLOCKED` can switch between each other, and either can move to `CLOSED`. `CLOSED` is final.
+
+When a card is issued with a non-zero balance, the opening balance is recorded as the first history entry (type `ISSUANCE`), so the history always adds up to the balance.
+
+Every failure has the same body, and `correlationId` matches the `X-Correlation-Id` response header and the logs:
+
+```json
+{
+  "code": "INSUFFICIENT_FUNDS",
+  "message": "Card does not have sufficient balance",
+  "timestamp": "2026-09-29T12:00:00Z",
+  "path": "/api/v1/cards/4539148803436467/spends",
+  "correlationId": "5d0c7a1e-..."
+}
 ```
 
-## Design principles
-
-**Layering.** Each feature module has the same layers and dependencies only point inward:
-
-```text
-api  ->  application  ->  domain
-              |
-        infrastructure  ->  domain
-```
-
-- `api`: HTTP DTOs, validation, status codes. The only layer that knows about HTTP.
-- `application`: use cases (`CardService`, `TransactionService`, `TransactionHistoryService`). They take plain commands and return domain objects, never HTTP DTOs.
-- `domain`: entities and business rules (`Card`, `CardStatus`, `DeclineReason`, `CardTransaction`). No Spring web or persistence-layer dependencies on outer layers.
-- `infrastructure`: Spring Data repositories, including the few native statements that must be atomic.
-
-**Module boundaries.** Dependencies between feature modules are one-directional and acyclic:
-
-```text
-audit  ->  transaction  ->  card
-audit  ->  card
-```
-
-`card` knows nothing about `transaction` or `audit`. It publishes `CardIssuedEvent` and `CardStatusChangedEvent`; `transaction` reacts (`IssuanceRecorder`, synchronously inside the issuing database transaction, so card and opening entry commit atomically) and `audit` reacts asynchronously after commit. `transaction` publishes `FinancialTransactionEvent` and likewise does not know `audit`. This is the seam along which a module would be extracted into its own service.
-
-These rules are enforced by `ArchitectureTest` (ArchUnit), so a change that breaks the layering or introduces a cycle fails the build instead of relying on review.
-
-**SOLID in practice.**
-
-- *Single responsibility*: writing money movements (`TransactionService`) is separate from reading history (`TransactionHistoryService`); audit, metrics, rate limiting and correlation IDs are each their own class. `TransactionService.execute` is a short pipeline of named steps (`validKey`, `replay`, `applyToBalance`, `succeed`, `decline`).
-- *Open/closed*: new transaction types, new decline reasons and new event consumers are added without touching existing code paths (new enum values, new listeners).
-- *Dependency inversion*: services depend on repository interfaces, `Clock`, `MeterRegistry` and `ApplicationEventPublisher`, which makes them unit-testable without a database; time is injected so tests are deterministic.
-- *Tell, don't ask*: the decline rules live on `Card`; status transition rules live on `CardStatus`.
-
-**Lombok** removes boilerplate only where it is safe: `@Getter` and `@NoArgsConstructor(PROTECTED)` on JPA entities, `@RequiredArgsConstructor` for constructor injection, `@Slf4j` for loggers. Entities intentionally have **no setters** (`@Setter`/`@Data` are not used): balance and status change only through guarded SQL, so a full-entity save can never overwrite a concurrent money movement. DTOs, commands, events and results are Java records.
-
-**Other conventions.** Constructor injection everywhere; immutable records for DTOs, commands, events and results; money is always `BigDecimal` with scale 2; configuration lives in `application.yml` and is overridable with environment variables; every failure maps to a stable `ApiError` code.
-
-## Failure modes
-
-| Situation | Behaviour |
+| Status | Codes |
 |---|---|
-| Client retries after a timeout | Same `Idempotency-Key` returns the original outcome; money moves once |
-| Two requests race with the same key | Unique constraint + `ON CONFLICT DO NOTHING`: one executes, the other replays its result |
-| Concurrent spends exceed balance | Guarded `UPDATE ... WHERE balance >= amount` lets exactly the affordable ones through; the rest are recorded as declined |
-| App crashes mid-request | The whole operation is one database transaction: either fully applied or fully rolled back, and a retry with the same key is safe |
-| App crashes after commit, before the audit write | That audit record is lost (in-process events are best effort). Financial data is unaffected. A transactional outbox removes this gap |
-| Audit queue is full | Bounded executor (4-8 threads, queue of 1000); queued audit writes are drained on graceful shutdown (`await-termination`) |
-| Database is down | Requests fail with `500`; nothing is partially applied; health endpoint reports `DOWN` |
-| Client floods the API | `429` with `Retry-After`; other clients are unaffected |
+| 400 | `VALIDATION_ERROR`, `MALFORMED_REQUEST`, `INVALID_PARAMETER`, `INVALID_REQUEST`, `MISSING_IDEMPOTENCY_KEY`, `MISSING_HEADER` |
+| 404 | `CARD_NOT_FOUND` |
+| 409 | `CARD_NOT_ACTIVE`, `CARD_EXPIRED`, `INVALID_STATUS_TRANSITION`, `DATA_CONFLICT` |
+| 422 | `INSUFFICIENT_FUNDS`, `IDEMPOTENCY_KEY_REUSED` |
+| 429 | `RATE_LIMIT_EXCEEDED` (with `Retry-After`) |
+| 500 | `INTERNAL_ERROR` (details are logged, never returned) |
 
-## Key design choices
+## How it works
 
-### 1. Atomic balance mutations
+### Balances under concurrency
 
-Spending does not use a Java read-modify-write sequence. PostgreSQL performs the condition and update atomically:
+A spend is not a read-then-write in Java. The check and the update are one SQL statement, so two requests can't both see the same balance:
 
 ```sql
 UPDATE cards
@@ -184,411 +74,138 @@ WHERE id = :cardId
   AND balance >= :amount;
 ```
 
-If the statement updates zero rows, the service checks whether the card is expired, inactive, or lacks funds and records a declined transaction. This removes the lost-update race that occurs when two application threads read the same balance before writing.
+If it updates no rows, the service loads the card to work out why (expired, not active or not enough money) and records a declined transaction. Top-ups use the same pattern with an increment. The database also has `CHECK (balance >= 0)` as a last line of defence.
 
-Top-ups use an atomic database increment with the same active/unexpired checks.
+Because every change to one card takes that card's row lock, throughput scales across cards, not within a single card. That is fine for this use case and is noted under scaling.
 
-### 2. Database-backed idempotency
+### Idempotency
 
-Each spend/top-up first reserves a transaction row with status `PENDING` using:
+Each spend or top-up first inserts a transaction row with status `PENDING`:
 
 ```sql
 INSERT ... ON CONFLICT (card_id, idempotency_key) DO NOTHING
 ```
 
-Only one concurrent request can own a given key. Other requests load and return the existing transaction result instead of applying money movement again.
+Only one of several concurrent requests with the same key gets to insert, and the others return that request's stored result. A replay is only accepted if the type and amount match the original. Otherwise it returns `422 IDEMPOTENCY_KEY_REUSED`.
 
-A replay is accepted only when its transaction type and amount match the original request. A mismatched replay returns `422 IDEMPOTENCY_KEY_REUSED`.
+A declined attempt is stored under its key like any other result, so retrying the same key returns the same decline even if the card has been topped up since. A key identifies one logical request. To try again, the client uses a new key.
 
-### 3. Transaction lifecycle
+Reserving the key, changing the balance and completing the transaction all happen in one database transaction, so other clients never see a `PENDING` row today. The status stays in the model for when authorization and capture flows need a real pending state.
 
-```text
-PENDING -> SUCCESSFUL
-        -> DECLINED
-```
+### Expiry
 
-Successful and declined attempts are retained so transaction history remains auditable. Balance mutation and transaction completion happen in the same database transaction.
+Cards have an `expiresAt` (default: three years after creation). A scheduled job closes expired cards every minute. The SQL above also checks `expires_at > now`, so an expired card is refused immediately, even if the job hasn't run yet. Expiry closes the card because the required statuses are only active, blocked and closed.
 
-`PENDING` exists because the idempotency reservation is written first, but reservation and completion share one database transaction, so other clients never observe a `PENDING` row today. The status is kept in the model for when authorization/capture flows or external processors make a genuinely asynchronous pending state necessary.
+### Audit events
 
-A declined attempt is stored under its idempotency key like any other outcome. Retrying the same key replays the same decline (for example `INSUFFICIENT_FUNDS`) even if the card has since been topped up; the client must use a new key to retry. This is deliberate: a key identifies one logical request and must always produce one answer.
+After a financial transaction or a card change commits, an event is published and handled by an `@Async` `@TransactionalEventListener(AFTER_COMMIT)` listener. It writes a row to `audit_events` in its own transaction, off the request thread. The money path doesn't wait for it.
 
-The opening balance of a card is recorded as an `ISSUANCE` transaction (skipped when the initial balance is zero), so summing successful history entries always equals the current balance.
+Delivery is in-process and best effort. If the app crashes between the commit and the audit write, that row is lost. A transactional outbox would close that gap (see below).
 
-### 3a. Card status changes
+### Rate limiting
 
-`PATCH /api/v1/cards/{id}/status` moves a card between `ACTIVE`, `BLOCKED` and `CLOSED`. Transition rules live on `CardStatus` (`CLOSED` is terminal). The change is a compare-and-set native update of the `status` column only, never a full-entity save, so it cannot overwrite a concurrent balance change, and a racing change (for example the expiry job closing the card) is reported as `409 INVALID_STATUS_TRANSITION`.
+Every endpoint except the health probes goes through a per-client sliding-window limiter. The default is 120 requests per minute, configurable with `RATE_LIMIT_RPM`. The client is the remote address. Set `RATE_LIMIT_TRUST_FORWARDED_FOR=true` only behind a proxy you control, because the header can be spoofed. Tracked clients are capped at 50,000 and extra clients share one bucket, so memory stays bounded.
 
-The "why was this declined" rules (`expired`, `not active`, `insufficient funds`) are modeled on the `Card` domain object (`Card.spendDeclineReason` / `topUpDeclineReason`). SQL still enforces the same rules atomically; the domain methods explain a refusal after the fact.
+State is in memory, so the limit applies per instance.
 
-### 4. Money representation
+## Code layout
 
-Money uses `BigDecimal` in Java and `NUMERIC(19,2)` in PostgreSQL. `double` and `float` are intentionally avoided.
-
-### 5. Scheduled card expiration
-
-Cards have an `expiresAt` timestamp. If the caller does not provide one at issuance, the platform defaults to three years after creation.
-
-A scheduled job closes expired cards. Financial SQL also checks `expires_at > now`, so expiration is enforced immediately even if the scheduler has not run yet.
-
-Because the original card status model only allows active, blocked, or closed, expiration transitions a card to `CLOSED` rather than inventing a new status.
-
-### 6. Async non-critical auditing
-
-After a financial database transaction commits, a Spring application event is delivered to an `@Async` + `@TransactionalEventListener(AFTER_COMMIT)` listener. The listener writes a compact audit record in its own transaction.
-
-Financial balance changes remain synchronous. Audit processing is deliberately outside the critical money path.
-
-For a distributed production architecture, this would evolve to a transactional outbox plus Kafka rather than an in-process event.
-
-### 7. Rate limiting
-
-Every endpoint except the health probes (`/actuator/health/**`) is protected by a per-client sliding-window-counter limiter: the previous minute's count is weighted by how much of it still overlaps the sliding window, which removes the 2x burst a plain fixed window allows at minute boundaries. The default is 120 requests per minute and is configurable with `RATE_LIMIT_RPM`.
-
-The client is identified by the remote address. Behind a reverse proxy or load balancer set `RATE_LIMIT_TRUST_FORWARDED_FOR=true` so the first `X-Forwarded-For` hop is used instead; leave it off when clients can reach the service directly, since the header is otherwise spoofable. Tracked clients are capped at 50,000; beyond that, new clients share one overflow bucket so memory stays bounded under address-spraying.
-
-Rejected requests return HTTP `429 Too Many Requests` with an accurate `Retry-After` header and increment `virtual_card_rate_limit_rejected_total`.
-
-State is in memory, so limits are per instance. In a multi-instance deployment the limiter should move to an API gateway or a distributed store such as Redis so limits are shared.
-
-### 8. Observability
-
-Every HTTP request receives or propagates an `X-Correlation-Id`, which is also placed in the logging MDC. Client-supplied values are accepted only if they match `[A-Za-z0-9._-]{1,64}`; anything else is replaced with a generated UUID to prevent log injection.
-
-Custom Micrometer metrics include:
-
-- `virtual_card_cards_created_total`
-- `virtual_card_status_changes_total`
-- `virtual_card_transactions_total`
-- `virtual_card_transaction_duration`
-- `virtual_card_idempotent_replays_total`
-- `virtual_card_expired_total`
-- `virtual_card_rate_limit_rejected_total`
-
-Actuator exposes `health`, `info`, `metrics` and `prometheus` (`/actuator/prometheus`) endpoints. Card issuance, status changes and every financial outcome are logged, and all of them are written to `audit_events` asynchronously.
-
-## Database schema
-
-Flyway migrations are under `src/main/resources/db/migration`.
-
-Main tables:
+Feature modules first, then layers inside each module:
 
 ```text
-cards
-- id
-- cardholder_name
-- balance
-- status
-- created_at
-- expires_at
-
-card_transactions
-- id
-- card_id
-- type
-- amount
-- status
-- idempotency_key
-- balance_after
-- failure_code
-- created_at
-- completed_at
-
-audit_events
-- id
-- event_type
-- card_id
-- transaction_id
-- details
-- created_at
+com.nium.virtualcard
+├── card          controller, service, scheduler, repository, entity, enums, dto, event, exception
+├── transaction   controller, service, listener, repository, entity, enums, dto, event, exception
+├── audit         listener, repository, entity
+└── common        config, dto, exception, filter, util
 ```
 
-Important database guarantees:
+- `controller` handles HTTP and validation only.
+- `service` holds the use cases and takes plain commands.
+- `listener` and `scheduler` react to events and timers.
+- `repository` holds the Spring Data interfaces and the native statements.
+- `entity` and `enums` are the persistent model and its rules. Decline rules are on `Card` and transition rules are on `CardStatus`.
+- `dto` and `event` are records.
 
-- `cards.balance >= 0`
-- transaction amount must be positive
-- constrained status/type values
-- unique `(card_id, idempotency_key)`
-- indexed transaction history by `(card_id, created_at DESC)`
-- indexed card expiration lookup
+Modules depend in one direction: `audit` depends on `transaction` and `card`, and `transaction` depends on `card`. `card` publishes events and knows nothing about the others. `ArchitectureTest` (ArchUnit) fails the build if a layer rule is broken or the modules form a cycle.
 
-## API
+Entities have no setters. Balance and status only change through the guarded SQL, so saving a whole entity can't overwrite a concurrent money movement.
 
-### Create card
+## Observability
 
-```http
-POST /api/v1/cards
-Content-Type: application/json
-```
-
-```json
-{
-  "cardholderName": "Abusalem M",
-  "initialBalance": 1000.00
-}
-```
-
-Optional custom expiration:
-
-```json
-{
-  "cardholderName": "Abusalem M",
-  "initialBalance": 1000.00,
-  "expiresAt": "2028-09-29T12:00:00Z"
-}
-```
-
-The returned `id` is a random 16-digit number with a Luhn check digit (e.g. `4539148803436467`), stored as `BIGINT`. A non-numeric `{cardId}` in any path returns `400`.
-
-### Retrieve card
-
-```http
-GET /api/v1/cards/{cardId}
-```
-
-### Top up
-
-```http
-POST /api/v1/cards/{cardId}/top-ups
-Idempotency-Key: topup-order-1001
-Content-Type: application/json
-```
-
-```json
-{
-  "amount": 500.00
-}
-```
-
-### Spend
-
-```http
-POST /api/v1/cards/{cardId}/spends
-Idempotency-Key: merchant-payment-5001
-Content-Type: application/json
-```
-
-```json
-{
-  "amount": 250.00
-}
-```
-
-### Change card status
-
-```http
-PATCH /api/v1/cards/{cardId}/status
-Content-Type: application/json
-```
-
-```json
-{
-  "status": "BLOCKED"
-}
-```
-
-Allowed: `ACTIVE` <-> `BLOCKED`, and either to `CLOSED`. `CLOSED` is terminal. Anything else returns `409 INVALID_STATUS_TRANSITION`.
-
-### Transaction history
-
-```http
-GET /api/v1/cards/{cardId}/transactions?page=0&size=20
-```
-
-Returns `{ content, page, size, totalElements, totalPages }`, newest first (ties broken by id). Page size defaults to 20 and is capped at 100. To retrieve every transaction in one call use `?all=true`, which returns a single page containing the full history, bounded at 10,000 entries so one huge card cannot exhaust memory; beyond that, walk the pages.
-
-Swagger UI is available at `/swagger-ui.html`.
-
-## Error model
-
-Every failure uses the same body. `correlationId` matches the `X-Correlation-Id` response header and the server logs:
-
-```json
-{
-  "code": "INSUFFICIENT_FUNDS",
-  "message": "Card does not have sufficient balance",
-  "timestamp": "2026-09-29T12:00:00Z",
-  "path": "/api/v1/cards/.../spends",
-  "correlationId": "5d0c7a1e-..."
-}
-```
-
-All codes live in one enum, `ErrorCode`, together with the HTTP status they are sent with. Clients should branch on `code`; the status tells generic HTTP tooling the class of problem.
-
-| Status | Codes | Meaning |
-|---|---|---|
-| 400 | `VALIDATION_ERROR`, `MALFORMED_REQUEST`, `INVALID_PARAMETER`, `INVALID_REQUEST`, `MISSING_IDEMPOTENCY_KEY`, `MISSING_HEADER` | The request itself is wrong |
-| 404 | `CARD_NOT_FOUND` | Unknown card |
-| 409 | `CARD_NOT_ACTIVE`, `CARD_EXPIRED`, `INVALID_STATUS_TRANSITION`, `DATA_CONFLICT` | Request is fine but conflicts with the card's current state |
-| 422 | `INSUFFICIENT_FUNDS`, `IDEMPOTENCY_KEY_REUSED` | Well-formed, but rejected by a business rule |
-| 429 | `RATE_LIMIT_EXCEEDED` | Client is over its limit (`Retry-After` header set) |
-| 500 | `INTERNAL_ERROR` | A bug or outage; details are logged, never returned |
-
-How errors are produced:
-
-- Deliberate failures are custom exceptions deriving from `ApiException` (`CardNotFoundException`, `IdempotencyConflictException`, `InvalidStatusTransitionException`, `InvalidRequestException`). Each carries its `ErrorCode`, so one handler method maps all of them and adding a new one needs no handler change.
-- A declined spend/top-up is not an exception (throwing would roll back the recorded decline). The decline reason (`INSUFFICIENT_FUNDS`, `CARD_NOT_ACTIVE`, `CARD_EXPIRED`) is mapped to the `ErrorCode` of the same name; `ErrorCodeTest` guarantees every reason has one.
-- Generic exceptions such as `IllegalArgumentException` are deliberately not treated as client errors: if one escapes, it is a bug and becomes a `500`, instead of being blamed on the client.
-- Amounts with more than two decimals are rejected (`INVALID_REQUEST`), never silently rounded.
-- Spring MVC's own errors (for example `405 METHOD_NOT_ALLOWED`, `415 UNSUPPORTED_MEDIA_TYPE`, `404 NOT_FOUND` for unknown routes) keep their status but use the same body.
-- Database constraint violations that slip through become `409 DATA_CONFLICT` without leaking constraint names.
-
-## Running locally
-
-Requirements:
-
-- Java 21
-- Docker / Docker Compose
-
-The Gradle wrapper is included, so a separate Gradle installation is not required.
-
-Start PostgreSQL:
-
-```bash
-docker compose up -d postgres
-```
-
-Run the service:
-
-```bash
-./gradlew bootRun
-```
-
-Windows:
-
-```bat
-gradlew.bat bootRun
-```
-
-The API starts on `http://localhost:8080`. Database defaults (`postgres` / `postgres` on `localhost:5432/virtual_cards`) match `docker-compose.yml`; override with `DB_URL`, `DB_USERNAME` and `DB_PASSWORD`.
-
-### Run everything with Docker
-
-```bash
-docker compose up --build
-```
+- Every request gets an `X-Correlation-Id` (taken from the request if it matches `[A-Za-z0-9._-]{1,64}`, otherwise generated). It is in the log pattern and in error bodies.
+- Actuator exposes `health`, `info`, `metrics` and `prometheus` (`/actuator/prometheus`).
+- Custom metrics: `virtual_card_cards_created_total`, `virtual_card_status_changes_total`, `virtual_card_transactions_total`, `virtual_card_transaction_duration`, `virtual_card_idempotent_replays_total`, `virtual_card_expired_total` and `virtual_card_rate_limit_rejected_total`.
+- Card issuance, status changes and every financial outcome are logged and written to `audit_events`.
 
 ## Tests
 
-Run:
+- Unit tests with mocks: `CardServiceTest`, `TransactionServiceTest`, `TransactionHistoryServiceTest`, `IssuanceRecorderTest`, `CardNumberGeneratorTest`, `RateLimitFilterTest`.
+- `ApiEndpointsTest` checks the HTTP contract with MockMvc: status codes, error bodies, validation, headers and paging limits.
+- `ArchitectureTest` covers the layering rules.
+- `VirtualCardIntegrationTest` runs against a real PostgreSQL 16 container: 100 concurrent spends against a finite balance, concurrent top-ups, concurrent requests with the same idempotency key, status changes racing with top-ups, expiry, audit persistence and a full HTTP flow.
 
-```bash
-./gradlew clean test
-```
+The main concurrency test starts with `1000.00` and sends 100 simultaneous spends of `20.00`. Exactly 50 must succeed, 50 must be declined and the final balance must be `0.00`. I used PostgreSQL in the tests instead of H2 because the guarantees depend on real locking and `ON CONFLICT` behaviour. JaCoCo reports coverage on each run (`build/reports/jacoco/test/html`).
 
-There are two layers of tests.
+## What happens when things fail
 
-**Fast tests (no Docker needed, always run):**
+- A client retries after a timeout: the same key returns the original result.
+- Two requests race with the same key: one runs and the other returns its result.
+- Concurrent spends exceed the balance: only the affordable ones succeed and the rest are recorded as declined.
+- The app crashes mid-request: the operation is one database transaction, so it is fully applied or fully rolled back, and a retry with the same key is safe.
+- The audit queue is full or the app shuts down: the executor is bounded (4 to 8 threads, queue of 1000) and drains queued work on graceful shutdown.
+- The database is down: requests fail with `500` and health reports `DOWN`.
+- A client floods the API: it gets `429` with `Retry-After` and other clients are unaffected.
 
-- `ArchitectureTest`: layering and module-dependency rules (no cycles, `card` independent of other modules)
-- `IssuanceRecorderTest`, `TransactionHistoryServiceTest`: the opening-balance listener and the read side
-- `CardServiceTest`: issuance, default/explicit expiry, precision rules, status transition rules and racing status changes
-- `TransactionServiceTest`: successful spend/top-up, every decline reason, idempotent replay (including replay of declines), key reuse with a different amount or type, key trimming and length rules, history paging
-- `ApiEndpointsTest`: HTTP contract via MockMvc. Status codes, `ApiError` bodies, validation, missing `Idempotency-Key`, `Idempotent-Replayed` header, page-size capping, correlation-id handling, 404/405/500 handling
-- `RateLimitFilterTest`: limit, per-client isolation, window reset, sliding-window behaviour across a boundary, trusted/untrusted `X-Forwarded-For`, health-probe exemption
+## Scaling
 
-**Testcontainers suite (real PostgreSQL 16, needs Docker):**
+The service is stateless, and correctness comes from the database, not from JVM locks, so several instances can share one PostgreSQL. Next steps, roughly in order:
 
-- card issuance and the `ISSUANCE` history entry
-- top-up and spend persistence
-- sequential idempotent replay and key reuse with a different request
-- 100 concurrent spends against a finite balance
-- concurrent top-ups without lost updates
-- concurrent requests using the same idempotency key
-- status changes racing with concurrent top-ups (balance is never clobbered)
-- blocked-card and closed-card rules
-- expired-card rejection and scheduled closure
-- history ordering and paging
-- asynchronous audit persistence for financial and card lifecycle events
-- a full HTTP flow through the real filters, controllers and database
+1. Tune the Hikari pool (20 connections today) against measured load.
+2. Send history reads to read replicas and keep balance changes on the primary.
+3. Partition or archive large transaction and audit tables. Idempotency keys are kept forever today. A real system would expire them after a day or two.
+4. Move rate limiting to an API gateway or Redis so limits are shared across instances.
+5. Add tracing, JSON logs and dashboards on top of the existing metrics.
+6. Load test with k6 or Gatling to find real p95 and p99 numbers.
 
-Coverage is measured with JaCoCo on every test run (`build/reports/jacoco/test/html/index.html`): about 98% of lines and 84% of branches with the full suite including Testcontainers. Only `VirtualCardApplication.main` is uncovered in any meaningful way.
+The limit to be aware of is a single hot card. All its operations queue on one row lock. If that mattered, the options are queueing operations per card, or an append-only ledger with periodically materialised balances.
 
-The key concurrency scenario starts with a balance of `1000.00` and issues 100 simultaneous spends of `20.00`. Exactly 50 must succeed, 50 must be declined, and the final balance must be `0.00`.
+## Moving to microservices or an event-driven design
 
-The Testcontainers suite is marked `disabledWithoutDocker = true`, so **without Docker running it is silently skipped** and Gradle still reports success. Check the test report for skipped tests, and start Docker before relying on a green build for the concurrency guarantees.
-
-## Scaling strategy
-
-The application is stateless and does not rely on JVM locks for financial correctness. Multiple service instances can safely share PostgreSQL because the concurrency boundary is the database.
-
-Near-term scaling improvements:
-
-0. Known limit: every spend/top-up on one card serializes on that card's row lock, so a single very hot card is bounded by one transaction at a time (still fast, because the transaction is a few indexed statements). Throughput scales across cards, not within one card. If a single card ever needs more, options are batching/queueing operations per card or moving to an append-only ledger with periodic balance materialization.
-1. Tune HikariCP based on database capacity and measured concurrency.
-2. Keep balance mutation on the primary database while using read replicas for read-heavy history endpoints.
-3. Partition/archive very large transaction and audit tables.
-4. Move rate limiting to an API gateway or Redis-backed distributed limiter.
-5. Add a transactional outbox and Kafka for reliable downstream events.
-6. Add OpenTelemetry tracing, centralized logs, dashboards, SLOs, and alerts.
-7. Run load tests with k6 or Gatling to validate throughput and p95/p99 latency.
-
-## Evolution to microservices / event-driven architecture
-
-A future architecture could separate:
+The module boundaries are where the service would split. A rough target:
 
 ```text
-API Gateway
-    |
-Card API / Card Service
-    |
-Ledger Service ---- PostgreSQL
-    |
-Transactional Outbox
-    |
-Kafka
- |        |          |           |
-Audit   Notification Fraud     Analytics
+API Gateway -> Card service -> Ledger service (PostgreSQL)
+                                 |
+                          transactional outbox -> Kafka -> audit, notifications, fraud, analytics
 ```
 
-The current modular boundaries make those extractions possible without requiring distributed transactions today.
+Events already flow between modules through Spring events, so the first step would be writing them to an outbox table in the same transaction and publishing them to Kafka from there. That removes the audit gap described above without needing distributed transactions.
 
-For a real financial platform, `cards.balance` should eventually become a projection/cached balance over an immutable double-entry ledger. That ledger would be the authoritative money source and would support reversals, refunds, authorizations, settlement, reconciliation, and external processor integration more safely.
+For a real financial product, `cards.balance` would become a cached projection over an immutable double-entry ledger. That makes reversals, refunds, authorisation and capture, settlement and reconciliation much easier.
 
-## External-system evolution
+External systems such as a card processor would sit behind an interface (for example `CardProcessor`) with adapters, never called directly from controllers or entities. The adapters would add timeouts, retries with backoff, circuit breakers and the provider's own idempotency keys.
 
-External processors should be hidden behind application ports/adapters rather than called directly from controllers or entities. For example, a future card-network or issuer processor can be represented by a `CardProcessor` interface with provider-specific adapters. Timeouts, retries with backoff, circuit breakers, provider idempotency keys, and reconciliation jobs would be added around that boundary. Events destined for external systems should be emitted through a transactional outbox so a database commit and message publication cannot diverge.
+## Trade-offs and what I left out
 
-## Trade-offs and pragmatic choices
+- **Modular monolith** instead of several services: it keeps card, transaction and idempotency changes in one database transaction, which is the hard part here.
+- **JPA plus native SQL** instead of jOOQ: the balance and idempotency statements are hand-written SQL anyway, and JPA covers the simple reads and inserts. jOOQ would add a dependency and code generation for little gain at this size.
+- **In-process events** instead of Kafka: enough to show non-critical work running off the request path. Kafka would add operations work without improving the core correctness.
+- **In-memory rate limiter**: simple and bounded, but per instance.
+- **No currency**: the model only has an amount and a balance. A real system needs currency-aware money types.
+- **No authentication**: there is no cardholder ownership check. Anyone who knows a card id can use it.
 
-- A modular monolith was chosen instead of multiple deployables because it preserves strong transactional consistency and keeps the exercise focused on correctness.
-- Spring Data JPA is used for normal persistence, while native SQL is used only where atomic concurrency behavior matters.
-- The local rate limiter is intentionally simple. A distributed limiter is a future scaling concern.
-- Spring application events are enough to demonstrate asynchronous non-critical processing. Kafka would add operational complexity without improving the assignment's core financial correctness.
-- Card expiration closes a card because the required domain lists only active, blocked, and closed states.
-- Currency is not modeled because the requested entity has only an amount/balance. A production system would require currency-aware money types.
+With more time I would add:
 
-## What I would improve with more time
+- a double-entry ledger and authorise/capture/reverse/refund types,
+- multi-currency support,
+- authentication and ownership rules,
+- the outbox and Kafka,
+- distributed rate limiting,
+- fraud checks and reconciliation jobs,
+- contract and load tests,
+- audit records for denied and read requests, since only state changes and financial outcomes are audited today.
 
-- Double-entry ledger and immutable ledger entries
-- Authorization/capture/reversal/refund transaction types
-- Multi-currency support
-- Authentication, authorization, and cardholder ownership rules
-- Transactional outbox + Kafka
-- Redis/API-gateway distributed rate limiting
-- OpenTelemetry tracing and production dashboards
-- External card processor integration
-- Reconciliation workflows
-- Fraud/risk checks
-- Retention policy for idempotency keys: keys are kept forever today; production would expire them (for example after 24-72 hours, as payment APIs do) and partition/archive old transactions
-- Contract tests and load/performance tests
-- Structured (JSON) logging and a dashboards/alerts bundle for the Prometheus metrics
-- Audit events for reads and for denied requests (currently only state changes and financial outcomes are audited)
+## Learning notes
 
-## Learning strategy for new libraries/tools
-
-For unfamiliar tools, the approach is:
-
-1. Start from the official documentation and a minimal working example.
-2. Validate behavior with a small focused test before introducing it into the financial path.
-3. Prefer established Spring idioms over custom framework abstractions.
-4. Add integration tests for database- or infrastructure-dependent behavior.
-5. Document assumptions and failure modes in the README so future maintainers understand why the dependency exists.
-
-Testcontainers is used here specifically because concurrency and SQL semantics should be tested against PostgreSQL rather than inferred from an in-memory database.
-
-## Submission notes
-
-- Submit the source tree and Gradle wrapper.
-- Exclude `build/`, `target/`, `.gradle/`, IDE and tooling metadata (`.idea/`, `.claude/`, `.remember/`), and other generated output. `.gitignore` already covers these.
-- Include the real `.git` directory (commit history) in the archive.
+For anything unfamiliar (here that means ArchUnit and Testcontainers) the approach is to read the official docs, try it in a small isolated test, and only then use it in the main code. Testcontainers earned its place because the concurrency and SQL behaviour should be checked against PostgreSQL itself.

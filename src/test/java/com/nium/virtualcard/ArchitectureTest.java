@@ -8,24 +8,29 @@ import com.tngtech.archunit.lang.ArchRule;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 
-/** Executable version of the layering and module rules described in the README. */
+/**
+ * Executable version of the layering and module rules described in the README.
+ */
 @AnalyzeClasses(packages = "com.nium.virtualcard", importOptions = ImportOption.DoNotIncludeTests.class)
 class ArchitectureTest {
 
     @ArchTest
-    static final ArchRule domainDoesNotDependOnOuterLayers = noClasses()
-            .that().resideInAPackage("..domain..")
-            .should().dependOnClassesThat().resideInAnyPackage("..api..", "..application..", "..infrastructure..");
+    static final ArchRule entityDoesNotDependOnOuterLayers = noClasses()
+            .that().resideInAPackage("..entity..")
+            .should().dependOnClassesThat().resideInAnyPackage(
+                    "..controller..", "..service..", "..listener..", "..scheduler..", "..repository..", "..dto..",
+                    "..event..", "..exception..");
 
     @ArchTest
-    static final ArchRule applicationDoesNotDependOnApi = noClasses()
-            .that().resideInAPackage("..application..")
-            .should().dependOnClassesThat().resideInAPackage("..api..");
+    static final ArchRule businessLogicDoesNotDependOnController = noClasses()
+            .that().resideInAnyPackage("..service..", "..listener..", "..scheduler..")
+            .should().dependOnClassesThat().resideInAPackage("..controller..");
 
     @ArchTest
-    static final ArchRule infrastructureDoesNotDependOnApiOrApplication = noClasses()
-            .that().resideInAPackage("..infrastructure..")
-            .should().dependOnClassesThat().resideInAnyPackage("..api..", "..application..");
+    static final ArchRule repositoryDoesNotDependOnControllerOrService = noClasses()
+            .that().resideInAPackage("..repository..")
+            .should().dependOnClassesThat().resideInAnyPackage(
+                    "..controller..", "..service..", "..listener..", "..scheduler..");
 
     @ArchTest
     static final ArchRule cardModuleKnowsNoOtherFeatureModule = noClasses()

@@ -1,31 +1,31 @@
 package com.nium.virtualcard.integration;
 
-import com.nium.virtualcard.audit.infrastructure.AuditEventRepository;
-import com.nium.virtualcard.card.application.CardService;
-import com.nium.virtualcard.card.application.CreateCardCommand;
-import com.nium.virtualcard.card.domain.Card;
-import com.nium.virtualcard.card.domain.CardStatus;
-import com.nium.virtualcard.common.exception.IdempotencyConflictException;
-import com.nium.virtualcard.common.exception.InvalidStatusTransitionException;
-import com.nium.virtualcard.card.infrastructure.CardRepository;
-import com.nium.virtualcard.card.scheduling.CardExpirationScheduler;
-import com.nium.virtualcard.transaction.application.TransactionHistoryService;
-import com.nium.virtualcard.transaction.application.TransactionService;
-import com.nium.virtualcard.transaction.domain.TransactionStatus;
-import com.nium.virtualcard.transaction.domain.TransactionType;
-import com.nium.virtualcard.transaction.infrastructure.TransactionRepository;
+import com.nium.virtualcard.audit.repository.AuditEventRepository;
+import com.nium.virtualcard.card.dto.CreateCardCommand;
+import com.nium.virtualcard.card.entity.Card;
+import com.nium.virtualcard.card.enums.CardStatus;
+import com.nium.virtualcard.card.exception.InvalidStatusTransitionException;
+import com.nium.virtualcard.card.repository.CardRepository;
+import com.nium.virtualcard.card.scheduler.CardExpirationScheduler;
+import com.nium.virtualcard.card.service.CardService;
+import com.nium.virtualcard.transaction.enums.TransactionStatus;
+import com.nium.virtualcard.transaction.enums.TransactionType;
+import com.nium.virtualcard.transaction.exception.IdempotencyConflictException;
+import com.nium.virtualcard.transaction.repository.TransactionRepository;
+import com.nium.virtualcard.transaction.service.TransactionHistoryService;
+import com.nium.virtualcard.transaction.service.TransactionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.MediaType;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -38,7 +38,8 @@ import java.util.UUID;
 import java.util.concurrent.*;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @Testcontainers(disabledWithoutDocker = true)
@@ -51,6 +52,22 @@ class VirtualCardIntegrationTest {
             .withDatabaseName("virtual_cards")
             .withUsername("postgres")
             .withPassword("postgres");
+    @Autowired
+    CardService cardService;
+    @Autowired
+    TransactionService transactionService;
+    @Autowired
+    TransactionHistoryService historyService;
+    @Autowired
+    CardRepository cardRepository;
+    @Autowired
+    TransactionRepository transactionRepository;
+    @Autowired
+    AuditEventRepository auditEventRepository;
+    @Autowired
+    CardExpirationScheduler cardExpirationScheduler;
+    @Autowired
+    MockMvc mockMvc;
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -58,15 +75,6 @@ class VirtualCardIntegrationTest {
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
     }
-
-    @Autowired CardService cardService;
-    @Autowired TransactionService transactionService;
-    @Autowired TransactionHistoryService historyService;
-    @Autowired CardRepository cardRepository;
-    @Autowired TransactionRepository transactionRepository;
-    @Autowired AuditEventRepository auditEventRepository;
-    @Autowired CardExpirationScheduler cardExpirationScheduler;
-    @Autowired MockMvc mockMvc;
 
     private Card newCard(String name, String balance) {
         return cardService.create(new CreateCardCommand(name, new BigDecimal(balance), null));
